@@ -1,0 +1,109 @@
+<?php
+
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Noop\Eupago\Enums\AttemptStatus;
+use Noop\Eupago\Enums\FailureType;
+use Noop\Eupago\Exceptions\EupagoException;
+use Noop\Eupago\Facades\Eupago;
+use Noop\Eupago\Models\PaymentAttempt;
+use Noop\Eupago\Tests\Fixtures\Order;
+
+use function Pest\Laravel\travelTo;
+
+beforeEach(function () {
+    Http::preventStrayRequests();
+    travelTo(now()->parse('2026-12-03 10:00:00', 'UTC'));
+});
+
+function adopt(Order $order, string $identifier = '1234', string $reference = '123456789', int $amountCents = 1250, string $expiresOn = '2026-12-10'): PaymentAttempt
+{
+    return Eupago::adoptMultibanco($order, $identifier, '12345', $reference, $amountCents, CarbonImmutable::parse($expiresOn));
+}
+
+function expectRejected(Closure $call): void
+{
+    expect($call)->toThrow(fn (EupagoException $e) => expect($e->type)->toBe(FailureType::Rejected));
+}
+
+it('returns the same attempt when the same reference is adopted again, also after it was paid', function () {
+    $order = Order::create();
+
+    $first = adopt($order);
+    $again = adopt($order);
+    PaymentAttempt::query()->update(['status' => AttemptStatus::Paid]);
+    $paid = adopt($order);
+
+    expect($again->id)->toBe($first->id)
+        ->and($paid->id)->toBe($first->id)
+        ->and($paid->status)->toBe(AttemptStatus::Paid)
+        ->and(PaymentAttempt::count())->toBe(1);
+});
+
+it('refuses an identifier already used for other data and leaves the attempt untouched', function (Closure $adoptOther) {
+    $order = Order::create();
+    $original = adopt($order)->refresh()->getAttributes();
+
+    expectRejected(fn () => $adoptOther($order));
+
+    expect(PaymentAttempt::sole()->getAttributes())->toBe($original);
+})->with([
+    'other reference' => [fn (Order $order) => adopt($order, reference: '987654321')],
+    'other amount' => [fn (Order $order) => adopt($order, amountCents: 1300)],
+    'other payable' => [fn () => adopt(Order::create())],
+]);
+
+it('refuses a reference still open under another identifier, but not one that expired', function () {
+    $order = Order::create();
+    $other = PaymentAttempt::factory()->for($order, 'payable')->create(['entity' => '12345', 'reference' => '123456789']);
+
+    expectRejected(fn () => adopt($order));
+    expect(PaymentAttempt::count())->toBe(1);
+
+    $other->update(['status' => AttemptStatus::Expired]);
+    expect(adopt($order)->status)->toBe(AttemptStatus::Pending);
+});
+
+it('refuses invalid data without storing anything or calling EuPago', function (string $identifier, string $entity, string $reference, int $amountCents) {
+    Http::fake();
+
+    expectRejected(fn () => Eupago::adoptMultibanco(Order::create(), $identifier, $entity, $reference, $amountCents, CarbonImmutable::parse('2026-12-10')));
+
+    expect(PaymentAttempt::count())->toBe(0);
+    Http::assertNothingSent();
+})->with([
+    'empty identifier' => [' ', '12345', '123456789', 1250],
+    'long identifier' => [str_repeat('1', 256), '12345', '123456789', 1250],
+    'short entity' => ['1234', '1234', '123456789', 1250],
+    'letters in the reference' => ['1234', '12345', '12345678A', 1250],
+    'long reference' => ['1234', '12345', '1234567890', 1250],
+    'zero amount' => ['1234', '12345', '123456789', 0],
+]);
+
+it('accepts a past day, keeping the reference until the end of that day in Lisbon', function () {
+    $attempt = adopt(Order::create(), expiresOn: '2026-07-30');
+
+    expect($attempt->status)->toBe(AttemptStatus::Pending)
+        ->and(DB::table('payment_attempts')->value('expires_at'))->toBe('2026-07-30 22:59:59');
+});
+
+it('returns the adopted reference when a Multibanco payment of the same amount is requested', function () {
+    Http::fake();
+    $order = Order::create();
+    $adopted = adopt($order);
+
+    expect(Eupago::multibanco($order, 1250)->id)->toBe($adopted->id);
+    Http::assertNothingSent();
+});
+
+it('adopts inside an application transaction, also when the identifier already exists', function () {
+    config(['eupago.allow_transactions_in_tests' => false]);
+    $order = Order::create();
+
+    $ids = DB::transaction(fn () => [adopt($order)->id, adopt($order)->id, PaymentAttempt::count()]);
+
+    expect($ids[0])->toBe($ids[1])
+        ->and($ids[2])->toBe(1)
+        ->and(PaymentAttempt::count())->toBe(1);
+});

@@ -11,6 +11,7 @@ use Noop\Eupago\Testing\EupagoFake;
 /**
  * @method static PaymentAttempt multibanco(Model $payable, int $amountCents, ?CarbonInterface $expiresOn = null)
  * @method static PaymentAttempt mbway(Model $payable, int $amountCents, string $phone)
+ * @method static PaymentAttempt adoptMultibanco(Model $payable, string $identifier, string $entity, string $reference, int $amountCents, CarbonInterface $expiresOn)
  *
  * @see \Noop\Eupago\Eupago
  */

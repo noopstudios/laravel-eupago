@@ -60,6 +60,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Transactions in tests
+    |--------------------------------------------------------------------------
+    |
+    | Payment requests refuse to run inside a database transaction, except in
+    | tests while this is true. When false, tests only ignore their own
+    | wrapping transaction (RefreshDatabase, DatabaseTransactions): any
+    | transaction the application opened makes the request throw.
+    |
+    */
+
+    'allow_transactions_in_tests' => true,
+
+    /*
+    |--------------------------------------------------------------------------
     | Webhook path
     |--------------------------------------------------------------------------
     |

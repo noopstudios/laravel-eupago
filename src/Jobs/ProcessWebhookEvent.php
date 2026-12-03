@@ -79,7 +79,8 @@ class ProcessWebhookEvent implements ShouldQueue
 
     /**
      * The transaction of a webhook body: under "transaction" (official plugin) or "transactions"
-     * (documentation), with a string identifier and status; null otherwise.
+     * (documentation), with a string status and a string or integer identifier (returned as a string:
+     * references created outside the package may use a numeric id); null otherwise.
      *
      * @param  array<mixed>  $payload
      * @return array<string, mixed>|null
@@ -87,10 +88,13 @@ class ProcessWebhookEvent implements ShouldQueue
     public static function transaction(array $payload): ?array
     {
         $transaction = $payload['transaction'] ?? $payload['transactions'] ?? null;
+        $identifier = is_array($transaction) ? $transaction['identifier'] ?? null : null;
 
-        if (! is_array($transaction) || ! is_string($transaction['identifier'] ?? null) || ! is_string($transaction['status'] ?? null)) {
+        if (! is_array($transaction) || ! (is_string($identifier) || is_int($identifier)) || ! is_string($transaction['status'] ?? null)) {
             return null;
         }
+
+        $transaction['identifier'] = (string) $identifier;
 
         /** @var array<string, mixed> $transaction */
         return $transaction;
