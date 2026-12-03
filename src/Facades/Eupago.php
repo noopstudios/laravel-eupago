@@ -2,13 +2,14 @@
 
 namespace Noop\Eupago\Facades;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Facade;
 use Noop\Eupago\Models\PaymentAttempt;
 use Noop\Eupago\Testing\EupagoFake;
 
 /**
- * @method static PaymentAttempt multibanco(Model $payable, int $amountCents)
+ * @method static PaymentAttempt multibanco(Model $payable, int $amountCents, ?CarbonInterface $expiresOn = null)
  * @method static PaymentAttempt mbway(Model $payable, int $amountCents, string $phone)
  *
  * @see \Noop\Eupago\Eupago

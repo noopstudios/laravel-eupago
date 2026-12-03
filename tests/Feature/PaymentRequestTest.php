@@ -1,5 +1,6 @@
 <?php
 
+use Carbon\CarbonImmutable;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
@@ -189,6 +190,52 @@ it('blocks once the payable reached max_attempts', function () {
     Http::assertSentCount(1);
 });
 
+it('does not count attempts created more than 24 hours ago that are no longer payable', function () {
+    Http::fake(['*' => multibancoOk()]);
+    $order = Order::create();
+    $old = fn () => PaymentAttempt::factory()->for($order, 'payable')->state(['created_at' => now()->subHours(25), 'expires_at' => now()->subHour()]);
+    $old()->status(AttemptStatus::Expired)->count(3)->create();
+    $old()->paid()->create();
+    $old()->status(AttemptStatus::Failed)->create();
+
+    expect(Eupago::multibanco($order, 1234)->status)->toBe(AttemptStatus::Pending);
+});
+
+it('blocks once max_attempts attempts were created within the last 24 hours', function () {
+    Http::fake();
+    $order = Order::create();
+    $recent = fn () => PaymentAttempt::factory()->for($order, 'payable')->state(['created_at' => now()->subHours(23), 'expires_at' => now()->subHour()]);
+    $recent()->status(AttemptStatus::Expired)->count(2)->create();
+    $recent()->paid()->create();
+    $recent()->status(AttemptStatus::Failed)->create();
+    $recent()->mbway()->create();
+
+    expect(failure(fn () => Eupago::multibanco($order, 1234))->type)->toBe(FailureType::Blocked)
+        ->and(PaymentAttempt::count())->toBe(5);
+    Http::assertNothingSent();
+});
+
+it('counts an older reference while it is still payable', function () {
+    config(['eupago.max_attempts' => 2]);
+    Http::fake();
+    $order = Order::create();
+    PaymentAttempt::factory()->for($order, 'payable')->create(['amount_cents' => 1500, 'created_at' => now()->subDays(10), 'expires_at' => now()->addDays(50)]);
+    PaymentAttempt::factory()->for($order, 'payable')->status(AttemptStatus::Expired)->create(['created_at' => now()->subHour()]);
+
+    expect(failure(fn () => Eupago::multibanco($order, 1234))->type)->toBe(FailureType::Blocked);
+    Http::assertNothingSent();
+});
+
+it('does not count an old pending reference whose expiry passed before eupago:expire ran', function () {
+    config(['eupago.max_attempts' => 1]);
+    Http::fake(['*' => multibancoOk()]);
+    $order = Order::create();
+    PaymentAttempt::factory()->for($order, 'payable')->create(['amount_cents' => 1234, 'created_at' => now()->subHours(25), 'expires_at' => now()->subMinute()]);
+
+    expect(Eupago::multibanco($order, 1234)->status)->toBe(AttemptStatus::Pending);
+    Http::assertSentCount(1);
+});
+
 it('blocks without creating anything while another request holds the payable lock', function () {
     Sleep::fake(syncWithCarbon: true);
     Http::fake();
@@ -222,6 +269,38 @@ it('sends the Multibanco request with the key in the body and a Lisbon end date'
     'sandbox' => [true, 'https://sandbox.eupago.pt/clientes/rest_api/multibanco/create'],
     'production' => [false, 'https://clientes.eupago.pt/clientes/rest_api/multibanco/create'],
 ]);
+
+it('sends the given expiry day and keeps the reference until the end of that day in Lisbon', function (CarbonImmutable $expiresOn, string $day, string $storedUntil) {
+    travelTo(now()->parse('2026-12-03 10:00:00', 'UTC'));
+    Http::fake(['*' => multibancoOk()]);
+
+    Eupago::multibanco(Order::create(), 1234, $expiresOn);
+
+    Http::assertSent(fn (Request $request) => $request->data()['data_fim'] === $day);
+    expect(DB::table('payment_attempts')->value('expires_at'))->toBe($storedUntil);
+})->with([
+    'winter day' => [fn () => CarbonImmutable::parse('2027-01-15'), '2027-01-15', '2027-01-15 23:59:59'],
+    'summer day' => [fn () => CarbonImmutable::parse('2027-07-30'), '2027-07-30', '2027-07-30 22:59:59'],
+    'end of day in UTC, already the next day in Lisbon' => [fn () => CarbonImmutable::parse('2027-07-30', 'UTC')->endOfDay(), '2027-07-30', '2027-07-30 22:59:59'],
+]);
+
+it('refuses an expiry day before today in Lisbon without creating an attempt or calling EuPago', function () {
+    travelTo(now()->parse('2026-07-10 23:30:00', 'UTC')); // already 11 July in Lisbon
+    Http::fake();
+
+    expect(failure(fn () => Eupago::multibanco(Order::create(), 1234, CarbonImmutable::parse('2026-07-10')))->type)->toBe(FailureType::Rejected)
+        ->and(PaymentAttempt::count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('accepts today in Lisbon as the expiry day', function () {
+    travelTo(now()->parse('2026-07-10 23:30:00', 'UTC')); // already 11 July in Lisbon
+    Http::fake(['*' => multibancoOk()]);
+
+    expect(Eupago::multibanco(Order::create(), 1234, CarbonImmutable::parse('2026-07-11'))->status)->toBe(AttemptStatus::Pending);
+    Http::assertSent(fn (Request $request) => $request->data()['data_fim'] === '2026-07-11');
+    expect(DB::table('payment_attempts')->value('expires_at'))->toBe('2026-07-11 22:59:59');
+});
 
 it('sends the MB WAY request with the key in the header and the phone as nine digits', function (string $phone) {
     Http::fake(['*' => mbwayOk()]);

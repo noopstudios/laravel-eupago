@@ -47,7 +47,8 @@ return [
     |
     | multibanco_days: days a Multibanco reference stays valid (until the end
     | of that day, Europe/Lisbon). mbway_minutes: minutes the customer has to
-    | approve an MB WAY request. max_attempts: payment attempts per payable.
+    | approve an MB WAY request. max_attempts: payment attempts per payable;
+    | one counts while payable or for 24 hours after it was created.
     |
     */
 

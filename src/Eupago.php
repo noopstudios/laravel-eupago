@@ -2,12 +2,14 @@
 
 namespace Noop\Eupago;
 
+use Carbon\CarbonInterface;
 use Closure;
 use DateTimeInterface;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use LogicException;
 use Noop\Eupago\Enums\AttemptStatus;
@@ -24,13 +26,25 @@ use Throwable;
  */
 class Eupago
 {
+    private const COUNT_WINDOW_HOURS = 24;
+
     public function __construct(private readonly EupagoClient $client) {}
 
-    public function multibanco(Model $payable, int $amountCents): PaymentAttempt
+    /**
+     * $expiresOn is a date (time and timezone ignored): the reference is valid until the end of that day in
+     * Lisbon. A valid pending reference of the same amount is returned unchanged: read $attempt->expires_at.
+     */
+    public function multibanco(Model $payable, int $amountCents, ?CarbonInterface $expiresOn = null): PaymentAttempt
     {
         $this->validate($amountCents);
 
-        $until = now('Europe/Lisbon')->addDays((int) config('eupago.multibanco_days'))->endOfDay();
+        $until = $expiresOn === null
+            ? now('Europe/Lisbon')->addDays((int) config('eupago.multibanco_days'))->endOfDay()
+            : Date::parse($expiresOn->toDateString(), 'Europe/Lisbon')->endOfDay();
+
+        if ($until->toDateString() < now('Europe/Lisbon')->toDateString()) {
+            throw new EupagoException('The Multibanco expiry date is in the past.', FailureType::Rejected);
+        }
 
         return $this->request(
             $payable,
@@ -114,12 +128,14 @@ class Eupago
             }
         }
 
-        // Explicit refusals that never produced a reference (wrong key, mistyped phone) stop counting after
-        // 15 minutes, so a configuration mistake does not use up the payable forever; a burst of refused
-        // requests is still capped.
+        // An attempt counts while it is payable or for 24 hours after it was created, so monthly reminders
+        // over months never block the payable, a burst is capped per 24 hours and at most max_attempts
+        // references are payable at once. Refusals without a reference count for 15 minutes only.
         $counted = $this->attempts($payable)->where(
-            fn (Builder $query) => $query->where('status', '!=', AttemptStatus::Failed)
-                ->orWhereNotNull('reference')
+            fn (Builder $query) => $query
+                ->where(fn (Builder $query) => $query->where('status', AttemptStatus::Pending)->where('expires_at', '>', now()))
+                ->orWhere(fn (Builder $query) => $query->where('created_at', '>=', now()->subHours(self::COUNT_WINDOW_HOURS))
+                    ->where(fn (Builder $query) => $query->where('status', '!=', AttemptStatus::Failed)->orWhereNotNull('reference')))
                 ->orWhere('created_at', '>=', now()->subMinutes(15))
         );
 
