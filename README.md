@@ -214,7 +214,7 @@ Também lê `EUPAGO_TEST_PGSQL_HOST`, `_PORT`, `_USERNAME` e `_PASSWORD` (por om
 EUPAGO_SANDBOX_ENV=/caminho/para/ficheiro vendor/bin/pest --group=sandbox
 ```
 
-## Fora do âmbito da v0.1
+## Fora do âmbito
 
 Cartão, débito direto, reembolsos, consulta do estado à API (polling) e webhooks encriptados.
 
