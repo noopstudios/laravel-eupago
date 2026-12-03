@@ -2,7 +2,7 @@
 
 Referências Multibanco e pedidos MB WAY através da API REST do [EuPago](https://eupago.pt), com confirmação por Webhooks 2.0. O pacote não conhece encomendas nem faturação: recebe um modelo Eloquent (o "payable"), um valor em cêntimos e devolve uma tentativa de pagamento; quando o EuPago confirma, chama a tua aplicação.
 
-Requisitos: PHP `^8.3`, Laravel 13. Filament v5 é opcional (só para o painel).
+Requisitos: PHP `^8.3`, Laravel 13. Filament v5 é opcional (só para o painel). A suite corre em SQLite e em PostgreSQL.
 
 ## Instalação
 
@@ -27,7 +27,8 @@ Opções só em `config/eupago.php`:
 | --- | --- | --- |
 | `multibanco_days` | `3` | Dias de validade da referência (até ao fim desse dia, Europe/Lisbon) |
 | `mbway_minutes` | `5` | Minutos que o cliente tem para aprovar o pedido MB WAY |
-| `max_attempts` | `5` | Tentativas por payable |
+| `max_attempts` | `5` | Tentativas por payable (ver [regras](#pedir-pagamentos)) |
+| `allow_transactions_in_tests` | `true` | Isenta os testes da verificação de transação (ver [Testes](#testes)) |
 | `webhook_path` | `eupago/webhook` | Caminho do webhook |
 | `permissions` | ver [Filament](#filament-opcional) | Abilities do painel |
 
@@ -37,7 +38,7 @@ Opções só em `config/eupago.php`:
 - **Um `HandlesEupagoPayments` registado no container** (ver [Receber pagamentos](#receber-pagamentos)): sem ele os eventos do webhook ficam `pending` e o `eupago:expire` reporta um erro em cada execução.
 - **O scheduler a correr**: o pacote agenda `eupago:expire` (cada minuto) e `eupago:recover` (cada cinco minutos). Sem eles as tentativas não expiram e os eventos perdidos não são recuperados. O `eupago:expire` só fecha uma tentativa 2 minutos depois de `expires_at` e espera enquanto houver um evento do webhook `pending` para ela, para não expirar um pagamento feito a tempo.
 - **Uma cache com locks partilhada por todos os servidores e processos** (Redis, base de dados…): o lock por payable evita referências duplicadas. `array` e `file` não servem com mais de um processo.
-- **Nada de `Eupago::multibanco()` / `mbway()` dentro de uma transação de base de dados**: o pacote lança uma exceção, porque um rollback apagaria o registo que impede uma segunda referência para o mesmo payable.
+- **Nada de `Eupago::multibanco()` / `mbway()` dentro de uma transação de base de dados**: o pacote lança uma exceção, porque um rollback apagaria o registo que impede uma segunda referência para o mesmo payable. Se a tua ação corre numa transação, grava a intenção e pede a referência num job despachado depois do commit.
 - **A mesma `APP_KEY`**: os corpos dos webhooks são guardados encriptados com ela; se a rodares, os eventos antigos deixam de ser legíveis.
 - **Trusted proxies configurados**, se estiveres atrás de um proxy ou load balancer: a rota do webhook tem throttle por IP (120 pedidos por minuto).
 
@@ -46,7 +47,8 @@ Opções só em `config/eupago.php`:
 ```php
 use Noop\Eupago\Facades\Eupago;
 
-$attempt = Eupago::multibanco($order, 1250);            // 12,50 €
+$attempt = Eupago::multibanco($order, 1250);            // 12,50 €, válida multibanco_days dias
+$attempt = Eupago::multibanco($order, 1250, $invoice->due_on);   // válida até ao fim desse dia (Lisboa)
 $attempt = Eupago::mbway($order, 1250, '912345678');    // o pedido segue para a app MB WAY do cliente
 ```
 
@@ -54,10 +56,11 @@ Ambos devolvem um `PaymentAttempt` com `entity`, `reference`, `amount_cents`, `i
 
 Regras:
 
-- Uma tentativa Multibanco `pending` do mesmo valor e ainda válida é reutilizada; um valor diferente cria uma nova referência.
+- A validade (`$expiresOn`) é um dia: a hora e o fuso do valor são ignorados e a referência paga-se até às 23:59:59 desse dia em Lisboa (`data_fim` do EuPago). Hoje é aceite; um dia passado é recusado (`Rejected`) sem chamar o EuPago. Sem ela, vale `multibanco_days`.
+- Uma tentativa Multibanco `pending` do mesmo valor e ainda válida é reutilizada tal como está, mesmo que a validade pedida seja outra (nunca duas referências pagáveis do mesmo valor): lê sempre `$attempt->expires_at`. Um valor diferente cria uma nova referência.
 - MB WAY envia sempre um pedido novo.
 - Se a resposta se perder, a tentativa fica `unknown`: pode existir uma referência no EuPago, por isso nunca é repetida automaticamente e **bloqueia novos pedidos desse payable** até o webhook a completar, expirar, ou um operador a marcar como falhada.
-- Um payable não passa de `max_attempts` tentativas. Contam todas as que chegaram ao cliente (`pending`, `paid`, `expired`, e `failed` com referência), mais as recusas dos últimos 15 minutos; recusas explícitas sem referência (chave errada, telemóvel inválido) deixam de contar ao fim desse tempo. Por exemplo, cinco pedidos MB WAY expirados bloqueiam o payable até um operador intervir. Para subir o limite, publica a configuração e altera `max_attempts` em `config/eupago.php`.
+- Um payable não passa de `max_attempts` tentativas contadas. Uma tentativa conta enquanto se pode pagar (`pending` e dentro da validade) ou nas 24 horas depois de ser criada; uma recusa explícita sem referência (chave errada, telemóvel inválido) só conta 15 minutos. Assim, lembretes que pedem uma referência nova durante meses nunca bloqueiam, uma rajada de pedidos fica limitada a `max_attempts` em 24 horas e nunca há mais de `max_attempts` referências pagáveis ao mesmo tempo. Para mudar o limite, publica a configuração e altera `max_attempts` em `config/eupago.php`.
 
 Os erros são `EupagoException`, com `->type` (`FailureType`) e, quando existe, `->attempt`:
 
@@ -75,6 +78,27 @@ try {
     };
 }
 ```
+
+## Adotar uma referência existente
+
+Para importar referências Multibanco em aberto criadas fora do pacote (por outra aplicação no mesmo canal), sem chamar o EuPago:
+
+```php
+$attempt = Eupago::adoptMultibanco(
+    $invoice,
+    identifier: '1234',        // o `id` com que a referência foi criada: o webhook encontra a tentativa por ele
+    entity: '12345',
+    reference: '123 456 789',  // espaços ignorados
+    amountCents: 1250,         // o valor com que a referência foi criada, não o total atual
+    expiresOn: $limitDate,     // um dia, como em multibanco()
+);
+```
+
+- Fica uma tentativa `pending` do payable, igual às outras: o webhook dela marca-a paga, e `multibanco()` do mesmo valor devolve-a enquanto for válida. Conta para o `max_attempts` dos pedidos seguintes, mas a adoção em si não é limitada por ele nem pelo lock do payable, e pode correr dentro de uma transação.
+- Idempotente pelo identificador: repetir com os mesmos dados devolve a mesma tentativa (em qualquer estado); o mesmo identificador com outros dados é recusado (`Rejected`), tal como a mesma referência já em aberto com outro identificador. Uma tentativa existente nunca é alterada.
+- Entidade com 5 dígitos, referência com 9 e valor positivo; caso contrário, `Rejected`.
+- **Validade:** um dia passado é aceite. A tentativa fecha no próximo `eupago:expire` (com `expired()`), mas um pagamento tardio continua a marcá-la paga. Para uma referência criada sem data limite (pagável sem prazo), passa um dia muito à frente, para ela continuar em aberto e ser reutilizada.
+- **Canal:** o EuPago entrega o webhook no endpoint e com a chave criptográfica do canal onde a referência foi criada. A aplicação tem de usar esse canal (a mesma `EUPAGO_API_KEY` e o mesmo `EUPAGO_WEBHOOK_SECRET`), com os Webhooks 2.0 ativos. Um `identifier` numérico no corpo do webhook é aceite.
 
 ## Receber pagamentos
 
@@ -167,7 +191,21 @@ $fake->pay($attempt);   // ou $fake->expire($attempt)
 expect($order->fresh()->isPaid())->toBeTrue();
 ```
 
-A suite do pacote: `vendor/bin/pest`. A suite contra a sandbox real (cria uma referência Multibanco e um pedido MB WAY reais na sandbox; ver `.env.sandbox.example`):
+Para os testes da aplicação apanharem um pedido feito dentro de uma transação, desliga a isenção num teste (ou em todos):
+
+```php
+config(['eupago.allow_transactions_in_tests' => false]);
+```
+
+Com `false`, só a transação com que o `RefreshDatabase` ou o `DatabaseTransactions` envolve o teste é ignorada; um pedido dentro de uma transação aberta pela aplicação lança a `LogicException`, como em produção. Por omissão (`true`) os testes estão isentos.
+
+A suite do pacote: `vendor/bin/pest` (SQLite em memória). Em PostgreSQL, numa base dedicada e vazia (todas as tabelas são apagadas antes de cada teste):
+
+```bash
+EUPAGO_TEST_DB=pgsql EUPAGO_TEST_PGSQL_DATABASE=laravel_eupago_test vendor/bin/pest
+```
+
+Também lê `EUPAGO_TEST_PGSQL_HOST`, `_PORT`, `_USERNAME` e `_PASSWORD` (por omissão `127.0.0.1`, `5432`, `postgres`, vazio). A suite contra a sandbox real (cria uma referência Multibanco e um pedido MB WAY reais na sandbox; ver `.env.sandbox.example`):
 
 ```bash
 EUPAGO_SANDBOX_ENV=/caminho/para/ficheiro vendor/bin/pest --group=sandbox
