@@ -28,7 +28,15 @@ function adopt(Order $order, string $identifier = '1234', string $reference = '1
 
 function expectRejected(Closure $call): void
 {
-    expect($call)->toThrow(fn (EupagoException $e) => expect($e->type)->toBe(FailureType::Rejected));
+    try {
+        $call();
+    } catch (EupagoException $e) {
+        expect($e->type)->toBe(FailureType::Rejected);
+
+        return;
+    }
+
+    throw new RuntimeException('Expected an EupagoException.');
 }
 
 it('returns the same attempt when the same reference is adopted again, also after it was paid', function () {

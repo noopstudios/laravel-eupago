@@ -208,7 +208,7 @@ A suite do pacote: `vendor/bin/pest` (SQLite em memória). Em PostgreSQL, numa b
 EUPAGO_TEST_DB=pgsql EUPAGO_TEST_PGSQL_DATABASE=laravel_eupago_test vendor/bin/pest
 ```
 
-Também lê `EUPAGO_TEST_PGSQL_HOST`, `_PORT`, `_USERNAME` e `_PASSWORD` (por omissão `127.0.0.1`, `5432`, `postgres`, vazio). A suite contra a sandbox real (cria uma referência Multibanco e um pedido MB WAY reais na sandbox; ver `.env.sandbox.example`):
+Também lê `EUPAGO_TEST_PGSQL_HOST`, `_PORT`, `_USERNAME` e `_PASSWORD` (por omissão `127.0.0.1`, `5432`, `postgres`, vazio). A suite contra a sandbox real (cria duas referências Multibanco e um pedido MB WAY reais na sandbox; ver `.env.sandbox.example`):
 
 ```bash
 EUPAGO_SANDBOX_ENV=/caminho/para/ficheiro vendor/bin/pest --group=sandbox
