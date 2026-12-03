@@ -13,11 +13,14 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use LogicException;
+use Noop\Eupago\Actions\ReprocessWebhookEvent;
 use Noop\Eupago\Enums\AttemptStatus;
+use Noop\Eupago\Enums\EventStatus;
 use Noop\Eupago\Enums\FailureType;
 use Noop\Eupago\Enums\PaymentMethod;
 use Noop\Eupago\Exceptions\EupagoException;
 use Noop\Eupago\Models\PaymentAttempt;
+use Noop\Eupago\Models\PaymentWebhookEvent;
 use SensitiveParameter;
 use Throwable;
 
@@ -82,6 +85,7 @@ class Eupago
      * it) and $amountCents the amount it was created with. $expiresOn is a date (time and timezone
      * ignored): the reference is treated as valid until the end of that day in Lisbon; a past day is
      * accepted (eupago:expire closes it, a later payment still marks it paid). Idempotent by identifier.
+     * When the row is new, webhook events already received for the identifier (orphaned) are processed again.
      */
     public function adoptMultibanco(Model $payable, string $identifier, string $entity, string $reference, int $amountCents, CarbonInterface $expiresOn): PaymentAttempt
     {
@@ -115,6 +119,15 @@ class Eupago
             // Eloquent stores a date as formatted, without converting it: store it in the app's timezone.
             'expires_at' => Date::parse($expiresOn->toDateString(), 'Europe/Lisbon')->endOfDay()->setTimezone(now()->getTimezone()),
         ]);
+
+        // A payment of a legacy reference may have arrived before it was adopted.
+        if ($attempt->wasRecentlyCreated) {
+            PaymentWebhookEvent::query()
+                ->where('identifier', $identifier)
+                ->where('status', EventStatus::Orphaned)
+                ->lazyById()
+                ->each(fn (PaymentWebhookEvent $event) => ReprocessWebhookEvent::run($event));
+        }
 
         // An existing row is never changed: it is returned only when it records this same reference.
         $same = $attempt->payable_type === $payable->getMorphClass()

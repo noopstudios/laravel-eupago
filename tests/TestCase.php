@@ -19,6 +19,7 @@ use Noop\Eupago\EupagoServiceProvider;
 use Noop\Eupago\Tests\Fixtures\TestPanelProvider;
 use Noop\Eupago\Tests\Fixtures\User;
 use Orchestra\Testbench\TestCase as Orchestra;
+use RuntimeException;
 use RyanChandler\BladeCaptureDirective\BladeCaptureDirectiveServiceProvider;
 
 abstract class TestCase extends Orchestra
@@ -47,6 +48,11 @@ abstract class TestCase extends Orchestra
 
     protected function defineEnvironment($app): void
     {
+        if (self::usesPostgres() && self::env('EUPAGO_TEST_PGSQL_DATABASE') === '') {
+            // Without a name libpq connects to the database named after the user, and its tables would be dropped.
+            throw new RuntimeException('EUPAGO_TEST_DB=pgsql requires EUPAGO_TEST_PGSQL_DATABASE: the name of a dedicated, empty database.');
+        }
+
         $app['config']->set('app.key', 'base64:'.base64_encode(str_repeat('k', 32)));
         $app['config']->set('auth.providers.users.model', User::class);
         $app['config']->set('database.default', 'testing');

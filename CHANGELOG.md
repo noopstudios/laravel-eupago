@@ -7,7 +7,7 @@ Todas as alterações relevantes deste pacote ficam documentadas aqui. O formato
 ### Adicionado
 
 - Validade por pedido: `Eupago::multibanco($payable, $cents, ?CarbonInterface $expiresOn = null)`. A referência paga-se até ao fim desse dia em Lisboa; sem data, vale `multibanco_days`; um dia passado é recusado sem chamar o EuPago.
-- `Eupago::adoptMultibanco($payable, $identifier, $entity, $reference, $amountCents, $expiresOn)`: regista uma referência Multibanco criada fora do pacote como tentativa `pending`, sem chamar o EuPago, idempotente pelo identificador.
+- `Eupago::adoptMultibanco($payable, $identifier, $entity, $reference, $amountCents, $expiresOn)`: regista uma referência Multibanco criada fora do pacote como tentativa `pending`, sem chamar o EuPago, idempotente pelo identificador. Um evento `orphaned` com esse identificador (pagamento chegado antes) é reprocessado.
 - `allow_transactions_in_tests` (por omissão `true`): com `false`, os testes da aplicação só ignoram a transação do `RefreshDatabase`/`DatabaseTransactions` e apanham um pedido feito dentro de uma transação.
 - Suite e CI em PostgreSQL (`EUPAGO_TEST_DB=pgsql`).
 

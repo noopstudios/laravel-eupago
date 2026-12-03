@@ -4,15 +4,19 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Noop\Eupago\Enums\AttemptStatus;
+use Noop\Eupago\Enums\EventStatus;
 use Noop\Eupago\Enums\FailureType;
 use Noop\Eupago\Exceptions\EupagoException;
 use Noop\Eupago\Facades\Eupago;
 use Noop\Eupago\Models\PaymentAttempt;
+use Noop\Eupago\Models\PaymentWebhookEvent;
 use Noop\Eupago\Tests\Fixtures\Order;
 
+use function Pest\Laravel\call;
 use function Pest\Laravel\travelTo;
 
 beforeEach(function () {
+    handler();
     Http::preventStrayRequests();
     travelTo(now()->parse('2026-12-03 10:00:00', 'UTC'));
 });
@@ -106,4 +110,31 @@ it('adopts inside an application transaction, also when the identifier already e
     expect($ids[0])->toBe($ids[1])
         ->and($ids[2])->toBe(1)
         ->and(PaymentAttempt::count())->toBe(1);
+});
+
+it('processes the orphaned payment events of an identifier when its reference is adopted', function () {
+    $paid = fn (string $identifier) => json_encode(['transaction' => [
+        'identifier' => $identifier,
+        'status' => 'Paid',
+        'amount' => ['value' => '12.50', 'currency' => 'EUR'],
+        'reference' => '123456789',
+        'entity' => '12345',
+        'trid' => '7654321',
+        'date' => '2026-12-03 09:00:00',
+    ]], JSON_THROW_ON_ERROR);
+    $deliver = fn (string $body) => call('POST', '/eupago/webhook', server: [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_X_SIGNATURE' => base64_encode(hash_hmac('sha256', $body, 'fake-webhook-secret', true)),
+    ], content: $body)->assertOk();
+    $deliver($paid('1234'));
+    $deliver($paid('5678'));
+    expect(PaymentWebhookEvent::query()->where('status', EventStatus::Orphaned)->count())->toBe(2);
+
+    $attempt = adopt(Order::create());
+
+    expect($attempt->refresh()->status)->toBe(AttemptStatus::Paid)
+        ->and(handler()->received)->toHaveCount(1)
+        ->and(handler()->received[0][0])->toBe($attempt->id)
+        ->and(PaymentWebhookEvent::query()->where('identifier', '1234')->sole()->status)->toBe(EventStatus::Processed)
+        ->and(PaymentWebhookEvent::query()->where('identifier', '5678')->sole()->status)->toBe(EventStatus::Orphaned);
 });
