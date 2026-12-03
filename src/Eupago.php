@@ -2,19 +2,25 @@
 
 namespace Noop\Eupago;
 
+use Carbon\CarbonInterface;
 use Closure;
 use DateTimeInterface;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\DatabaseTransactionsManager;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use LogicException;
+use Noop\Eupago\Actions\ReprocessWebhookEvent;
 use Noop\Eupago\Enums\AttemptStatus;
+use Noop\Eupago\Enums\EventStatus;
 use Noop\Eupago\Enums\FailureType;
 use Noop\Eupago\Enums\PaymentMethod;
 use Noop\Eupago\Exceptions\EupagoException;
 use Noop\Eupago\Models\PaymentAttempt;
+use Noop\Eupago\Models\PaymentWebhookEvent;
 use SensitiveParameter;
 use Throwable;
 
@@ -24,13 +30,25 @@ use Throwable;
  */
 class Eupago
 {
+    private const COUNT_WINDOW_HOURS = 24;
+
     public function __construct(private readonly EupagoClient $client) {}
 
-    public function multibanco(Model $payable, int $amountCents): PaymentAttempt
+    /**
+     * $expiresOn is a date (time and timezone ignored): the reference is valid until the end of that day in
+     * Lisbon. A valid pending reference of the same amount is returned unchanged: read $attempt->expires_at.
+     */
+    public function multibanco(Model $payable, int $amountCents, ?CarbonInterface $expiresOn = null): PaymentAttempt
     {
         $this->validate($amountCents);
 
-        $until = now('Europe/Lisbon')->addDays((int) config('eupago.multibanco_days'))->endOfDay();
+        $until = $expiresOn === null
+            ? now('Europe/Lisbon')->addDays((int) config('eupago.multibanco_days'))->endOfDay()
+            : Date::parse($expiresOn->toDateString(), 'Europe/Lisbon')->endOfDay();
+
+        if ($until->toDateString() < now('Europe/Lisbon')->toDateString()) {
+            throw new EupagoException('The Multibanco expiry date is in the past.', FailureType::Rejected);
+        }
 
         return $this->request(
             $payable,
@@ -61,6 +79,71 @@ class Eupago
         );
     }
 
+    /**
+     * Records an existing EuPago Multibanco reference as a pending attempt of $payable, without calling
+     * EuPago. $identifier must be the `id` the reference was created with (the webhook finds attempts by
+     * it) and $amountCents the amount it was created with. $expiresOn is a date (time and timezone
+     * ignored): the reference is treated as valid until the end of that day in Lisbon; a past day is
+     * accepted (eupago:expire closes it, a later payment still marks it paid). Idempotent by identifier.
+     * When the row is new, webhook events already received for the identifier (orphaned) are processed again.
+     */
+    public function adoptMultibanco(Model $payable, string $identifier, string $entity, string $reference, int $amountCents, CarbonInterface $expiresOn): PaymentAttempt
+    {
+        $identifier = trim($identifier);
+        $entity = (string) preg_replace('/\s+/', '', $entity);
+        $reference = (string) preg_replace('/\s+/', '', $reference);
+
+        if ($identifier === '' || mb_strlen($identifier) > 255 || ! preg_match('/^\d{5}$/', $entity) || ! preg_match('/^\d{9}$/', $reference) || $amountCents <= 0) {
+            throw new EupagoException('The identifier, entity, reference or amount of the Multibanco reference is not valid.', FailureType::Rejected);
+        }
+
+        $open = PaymentAttempt::query()
+            ->where('entity', $entity)
+            ->where('reference', $reference)
+            ->where('identifier', '!=', $identifier)
+            ->whereIn('status', [AttemptStatus::Pending, AttemptStatus::Creating, AttemptStatus::Unknown])
+            ->exists();
+
+        if ($open) {
+            throw new EupagoException('This Multibanco reference is already recorded under another identifier.', FailureType::Rejected);
+        }
+
+        $attempt = PaymentAttempt::createOrFirst(['identifier' => $identifier], [
+            'payable_type' => $payable->getMorphClass(),
+            'payable_id' => $payable->getKey(),
+            'method' => PaymentMethod::Multibanco,
+            'amount_cents' => $amountCents,
+            'entity' => $entity,
+            'reference' => $reference,
+            'status' => AttemptStatus::Pending,
+            // Eloquent stores a date as formatted, without converting it: store it in the app's timezone.
+            'expires_at' => Date::parse($expiresOn->toDateString(), 'Europe/Lisbon')->endOfDay()->setTimezone(now()->getTimezone()),
+        ]);
+
+        // A payment of a legacy reference may have arrived before it was adopted.
+        if ($attempt->wasRecentlyCreated) {
+            PaymentWebhookEvent::query()
+                ->where('identifier', $identifier)
+                ->where('status', EventStatus::Orphaned)
+                ->lazyById()
+                ->each(fn (PaymentWebhookEvent $event) => ReprocessWebhookEvent::run($event));
+        }
+
+        // An existing row is never changed: it is returned only when it records this same reference.
+        $same = $attempt->payable_type === $payable->getMorphClass()
+            && (string) $attempt->payable_id === (string) $payable->getKey()
+            && $attempt->method === PaymentMethod::Multibanco
+            && $attempt->entity === $entity
+            && $attempt->reference === $reference
+            && $attempt->amount_cents === $amountCents;
+
+        if (! $same) {
+            throw new EupagoException('This identifier is already used by another attempt.', FailureType::Rejected);
+        }
+
+        return $attempt;
+    }
+
     private function validate(int $amountCents): void
     {
         $this->client->assertConfigured();
@@ -76,8 +159,8 @@ class Eupago
     private function request(Model $payable, PaymentMethod $method, int $amountCents, DateTimeInterface $expiresAt, Closure $send): PaymentAttempt
     {
         // A caller's rollback would erase the creating/unknown row that prevents a second payable reference.
-        // Tests are exempt because RefreshDatabase wraps application tests in a transaction.
-        if ((new PaymentAttempt)->getConnection()->transactionLevel() > 0 && ! app()->runningUnitTests()) {
+        // Tests are exempt unless allow_transactions_in_tests is false; then only the test's own wrapper is.
+        if (! (app()->runningUnitTests() && (bool) config('eupago.allow_transactions_in_tests')) && $this->insideTransaction()) {
             throw new LogicException('Eupago requests must not run inside a database transaction: a rollback would erase the attempt record and allow a duplicate payable reference.');
         }
 
@@ -114,12 +197,14 @@ class Eupago
             }
         }
 
-        // Explicit refusals that never produced a reference (wrong key, mistyped phone) stop counting after
-        // 15 minutes, so a configuration mistake does not use up the payable forever; a burst of refused
-        // requests is still capped.
+        // An attempt counts while it is payable or for 24 hours after it was created, so monthly reminders
+        // over months never block the payable, a burst is capped per 24 hours and at most max_attempts
+        // references are payable at once. Refusals without a reference count for 15 minutes only.
         $counted = $this->attempts($payable)->where(
-            fn (Builder $query) => $query->where('status', '!=', AttemptStatus::Failed)
-                ->orWhereNotNull('reference')
+            fn (Builder $query) => $query
+                ->where(fn (Builder $query) => $query->where('status', AttemptStatus::Pending)->where('expires_at', '>', now()))
+                ->orWhere(fn (Builder $query) => $query->where('created_at', '>=', now()->subHours(self::COUNT_WINDOW_HOURS))
+                    ->where(fn (Builder $query) => $query->where('status', '!=', AttemptStatus::Failed)->orWhereNotNull('reference')))
                 ->orWhere('created_at', '>=', now()->subMinutes(15))
         );
 
@@ -166,6 +251,22 @@ class Eupago
         ]);
 
         return $attempt;
+    }
+
+    /**
+     * Whether the caller opened a transaction on the attempt's connection. The testing manager of
+     * RefreshDatabase and DatabaseTransactions leaves its wrapping transaction out of callbackApplicableTransactions().
+     */
+    private function insideTransaction(): bool
+    {
+        $connection = (new PaymentAttempt)->getConnection();
+        $name = $connection->getName();
+        /** @var DatabaseTransactionsManager $manager */
+        $manager = app('db.transactions');
+        $wrapping = $manager->getPendingTransactions()->where('connection', $name)->count()
+            - $manager->callbackApplicableTransactions()->where('connection', $name)->count();
+
+        return $connection->transactionLevel() > $wrapping;
     }
 
     /**

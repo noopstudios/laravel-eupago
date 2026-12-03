@@ -1,6 +1,8 @@
 <?php
 
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Log;
@@ -11,12 +13,15 @@ use Noop\Eupago\Enums\EventStatus;
 use Noop\Eupago\Events\PaymentAttemptExpired;
 use Noop\Eupago\Events\PaymentConfirmed;
 use Noop\Eupago\Events\PaymentNeedsReview;
+use Noop\Eupago\Facades\Eupago;
 use Noop\Eupago\Jobs\ProcessWebhookEvent;
 use Noop\Eupago\Models\PaymentAttempt;
 use Noop\Eupago\Models\PaymentWebhookEvent;
+use Noop\Eupago\Tests\Fixtures\Order;
 use Symfony\Component\HttpFoundation\Response;
 
 use function Pest\Laravel\call;
+use function Pest\Laravel\travelTo;
 
 beforeEach(fn () => handler());
 
@@ -223,6 +228,23 @@ it('marks an expired attempt paid', function () {
     expect($attempt->refresh()->status)->toBe(AttemptStatus::Paid)
         ->and(handler()->received)->toHaveCount(1);
 });
+
+it('pays an adopted reference whose identifier arrives as a JSON number or a string', function (int|string $identifier) {
+    travelTo(now()->parse('2026-12-03 10:00:00', 'UTC'));
+    $attempt = Eupago::adoptMultibanco(Order::create(), '1234', '12345', '123 456 789', 1250, CarbonImmutable::parse('2026-12-10'));
+
+    expect($attempt->status)->toBe(AttemptStatus::Pending)
+        ->and($attempt->reference)->toBe('123456789')
+        ->and(DB::table('payment_attempts')->value('expires_at'))->toBe('2026-12-10 23:59:59');
+
+    deliver(payload($attempt, ['identifier' => $identifier, 'amount' => ['value' => '12.50000', 'currency' => 'EUR']]))->assertOk();
+
+    expect(PaymentWebhookEvent::sole()->status)->toBe(EventStatus::Processed)
+        ->and(PaymentWebhookEvent::sole()->identifier)->toBe('1234')
+        ->and($attempt->refresh()->status)->toBe(AttemptStatus::Paid)
+        ->and(handler()->received)->toHaveCount(1)
+        ->and(handler()->received[0][0])->toBe($attempt->id);
+})->with(['number' => 1234, 'string' => '1234']);
 
 it('orphans an event for an unknown identifier', function () {
     deliver(payload(attempt(), ['identifier' => 'TEST-UNKNOWN']))->assertOk();

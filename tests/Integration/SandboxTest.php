@@ -54,6 +54,15 @@ it('creates a real Multibanco reference', function () {
         ->and($attempt->entity)->not->toBeEmpty();
 });
 
+it('creates a real Multibanco reference with a given expiry day', function () {
+    $expiresOn = now('Europe/Lisbon')->addDays(90);
+
+    $attempt = Eupago::multibanco(Order::create(), 1250, $expiresOn);
+
+    expect($attempt->status)->toBe(AttemptStatus::Pending)
+        ->and($attempt->expires_at->setTimezone('Europe/Lisbon')->toDateString())->toBe($expiresOn->toDateString());
+});
+
 it('creates a real MB WAY request', function () {
     $phone = sandboxValues()['EUPAGO_SANDBOX_PHONE'] ?? getenv('EUPAGO_SANDBOX_PHONE');
 

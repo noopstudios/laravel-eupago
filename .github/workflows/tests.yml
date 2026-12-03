@@ -32,3 +32,43 @@ jobs:
       - run: vendor/bin/phpstan analyse --no-progress
 
       - run: vendor/bin/pest
+
+  postgres:
+    runs-on: ubuntu-latest
+
+    name: PHP 8.4 on PostgreSQL
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: laravel_eupago_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_sqlite, pdo_pgsql, intl
+          coverage: none
+
+      - run: composer update --prefer-dist --no-interaction --no-progress
+
+      # The whole suite on PostgreSQL.
+      - run: vendor/bin/pest
+        env:
+          EUPAGO_TEST_DB: pgsql
+          EUPAGO_TEST_PGSQL_DATABASE: laravel_eupago_test
+          EUPAGO_TEST_PGSQL_HOST: 127.0.0.1
+          EUPAGO_TEST_PGSQL_PORT: 5432
+          EUPAGO_TEST_PGSQL_USERNAME: postgres
+          EUPAGO_TEST_PGSQL_PASSWORD: ''

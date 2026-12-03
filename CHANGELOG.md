@@ -2,6 +2,24 @@
 
 Todas as alterações relevantes deste pacote ficam documentadas aqui. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-PT/1.1.0/).
 
+## 0.2.0 — 2026-12-03
+
+### Adicionado
+
+- Validade por pedido: `Eupago::multibanco($payable, $cents, ?CarbonInterface $expiresOn = null)`. A referência paga-se até ao fim desse dia em Lisboa; sem data, vale `multibanco_days`; um dia passado é recusado sem chamar o EuPago.
+- `Eupago::adoptMultibanco($payable, $identifier, $entity, $reference, $amountCents, $expiresOn)`: regista uma referência Multibanco criada fora do pacote como tentativa `pending`, sem chamar o EuPago, idempotente pelo identificador. Um evento `orphaned` com esse identificador (pagamento chegado antes) é reprocessado.
+- `allow_transactions_in_tests` (por omissão `true`): com `false`, os testes da aplicação só ignoram a transação do `RefreshDatabase`/`DatabaseTransactions` e apanham um pedido feito dentro de uma transação.
+- Suite e CI em PostgreSQL (`EUPAGO_TEST_DB=pgsql`).
+
+### Alterado
+
+- `max_attempts` conta uma tentativa enquanto se pode pagar ou nas 24 horas depois de criada (antes contava todas, incluindo as expiradas). Lembretes durante meses deixam de bloquear o payable; nunca bloqueia mais do que antes.
+- O webhook aceita um `identifier` numérico (convertido em texto).
+
+### Notas
+
+- 0.2.0 porque `Eupago::multibanco()` ganhou um parâmetro numa classe que não é `final`; quem a estende tem de acompanhar a assinatura.
+
 ## 0.1.0 — 2026-11-18
 
 ### Adicionado

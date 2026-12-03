@@ -47,7 +47,8 @@ return [
     |
     | multibanco_days: days a Multibanco reference stays valid (until the end
     | of that day, Europe/Lisbon). mbway_minutes: minutes the customer has to
-    | approve an MB WAY request. max_attempts: payment attempts per payable.
+    | approve an MB WAY request. max_attempts: payment attempts per payable;
+    | one counts while payable or for 24 hours after it was created.
     |
     */
 
@@ -56,6 +57,20 @@ return [
     'mbway_minutes' => 5,
 
     'max_attempts' => 5,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Transactions in tests
+    |--------------------------------------------------------------------------
+    |
+    | Payment requests refuse to run inside a database transaction, except in
+    | tests while this is true. When false, tests only ignore their own
+    | wrapping transaction (RefreshDatabase, DatabaseTransactions): any
+    | transaction the application opened makes the request throw.
+    |
+    */
+
+    'allow_transactions_in_tests' => true,
 
     /*
     |--------------------------------------------------------------------------
