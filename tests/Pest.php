@@ -1,6 +1,8 @@
 <?php
 
 use Noop\Eupago\Contracts\HandlesEupagoPayments;
+use Noop\Eupago\Enums\FailureType;
+use Noop\Eupago\Exceptions\EupagoException;
 use Noop\Eupago\Models\PaymentAttempt;
 use Noop\Eupago\Tests\Fixtures\Order;
 use Noop\Eupago\Tests\Fixtures\RecordingHandler;
@@ -33,4 +35,20 @@ function handler(): RecordingHandler
 function attempt(array $attributes = []): PaymentAttempt
 {
     return PaymentAttempt::factory()->for(Order::create(), 'payable')->create($attributes);
+}
+
+/**
+ * Fails unless the call throws an EupagoException of type Rejected.
+ */
+function expectRejected(Closure $call): void
+{
+    try {
+        $call();
+    } catch (EupagoException $e) {
+        expect($e->type)->toBe(FailureType::Rejected);
+
+        return;
+    }
+
+    throw new RuntimeException('Expected an EupagoException.');
 }

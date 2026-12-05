@@ -28,6 +28,10 @@ class PaymentWebhookEventInfolist
                     TextEntry::make('created_at')->label(__('Received at'))->dateTime(),
                     TextEntry::make('processed_at')->label(__('Processed at'))->dateTime()->placeholder('-'),
                     TextEntry::make('error_message')->label(__('Error'))->placeholder('-')->columnSpanFull(),
+                    TextEntry::make('dismissed_at')->label(__('Dismissed at'))->dateTime()
+                        ->visible(fn (PaymentWebhookEvent $record): bool => $record->dismissed_at !== null),
+                    TextEntry::make('dismissal_note')->label(__('Dismissal note'))->columnSpanFull()
+                        ->visible(fn (PaymentWebhookEvent $record): bool => $record->dismissed_at !== null),
                 ]),
             Section::make(__('Payload'))
                 ->schema([

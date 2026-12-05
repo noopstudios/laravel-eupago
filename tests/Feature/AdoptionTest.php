@@ -3,10 +3,9 @@
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Noop\Eupago\Actions\DismissWebhookEvent;
 use Noop\Eupago\Enums\AttemptStatus;
 use Noop\Eupago\Enums\EventStatus;
-use Noop\Eupago\Enums\FailureType;
-use Noop\Eupago\Exceptions\EupagoException;
 use Noop\Eupago\Facades\Eupago;
 use Noop\Eupago\Models\PaymentAttempt;
 use Noop\Eupago\Models\PaymentWebhookEvent;
@@ -24,19 +23,6 @@ beforeEach(function () {
 function adopt(Order $order, string $identifier = '1234', string $reference = '123456789', int $amountCents = 1250, string $expiresOn = '2026-12-10'): PaymentAttempt
 {
     return Eupago::adoptMultibanco($order, $identifier, '12345', $reference, $amountCents, CarbonImmutable::parse($expiresOn));
-}
-
-function expectRejected(Closure $call): void
-{
-    try {
-        $call();
-    } catch (EupagoException $e) {
-        expect($e->type)->toBe(FailureType::Rejected);
-
-        return;
-    }
-
-    throw new RuntimeException('Expected an EupagoException.');
 }
 
 it('returns the same attempt when the same reference is adopted again, also after it was paid', function () {
@@ -145,4 +131,16 @@ it('processes the orphaned payment events of an identifier when its reference is
         ->and(handler()->received[0][0])->toBe($attempt->id)
         ->and(PaymentWebhookEvent::query()->where('identifier', '1234')->sole()->status)->toBe(EventStatus::Processed)
         ->and(PaymentWebhookEvent::query()->where('identifier', '5678')->sole()->status)->toBe(EventStatus::Orphaned);
+});
+
+it('leaves a dismissed event of an adopted identifier alone', function () {
+    $event = PaymentWebhookEvent::factory()->status(EventStatus::Orphaned)->create(['identifier' => '1234', 'payload' => ['transaction' => [
+        'identifier' => '1234', 'status' => 'Paid', 'amount' => ['value' => '12.50'], 'reference' => '123456789', 'entity' => '12345',
+    ]]]);
+    DismissWebhookEvent::run($event, 'Refunded outside the application.');
+
+    adopt(Order::create());
+
+    expect($event->fresh()?->status)->toBe(EventStatus::Dismissed)
+        ->and(handler()->received)->toBe([]);
 });

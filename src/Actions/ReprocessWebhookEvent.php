@@ -8,14 +8,14 @@ use Noop\Eupago\Models\PaymentWebhookEvent;
 
 /**
  * Processes an orphaned, rejected or pending webhook event again: back to pending, then
- * ProcessWebhookEvent. A processed event is never reprocessed.
+ * ProcessWebhookEvent. A processed or dismissed event is never reprocessed.
  */
 class ReprocessWebhookEvent
 {
     public const STATUSES = [EventStatus::Orphaned, EventStatus::Rejected, EventStatus::Pending];
 
     /**
-     * False when the event is no longer in one of STATUSES.
+     * False when the event is no longer in one of STATUSES (e.g. processed or dismissed).
      */
     public static function run(PaymentWebhookEvent $event): bool
     {

@@ -74,6 +74,7 @@ class PaymentWebhookEventResource extends Resource
             EventStatus::Processed => __('Processed'),
             EventStatus::Rejected => __('Rejected'),
             EventStatus::Orphaned => __('Orphaned'),
+            EventStatus::Dismissed => __('Dismissed'),
         };
     }
 
@@ -84,6 +85,7 @@ class PaymentWebhookEventResource extends Resource
             EventStatus::Processed => 'success',
             EventStatus::Rejected => 'danger',
             EventStatus::Orphaned => 'warning',
+            EventStatus::Dismissed => 'gray',
         };
     }
 }

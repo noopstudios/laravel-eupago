@@ -2,6 +2,24 @@
 
 Todas as alterações relevantes deste pacote ficam documentadas aqui. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-PT/1.1.0/).
 
+## 0.2.1 — por publicar
+
+### Adicionado
+
+- `DismissWebhookEvent::run(PaymentWebhookEvent $event, string $note, ?Model $author = null): bool`: fecha um evento `rejected` ou `orphaned` sem o processar (por exemplo, dinheiro de outro valor devolvido fora da aplicação), com uma nota obrigatória (aparada, até 1000 caracteres) e, opcionalmente, quem o fez. Devolve `false` se o evento já estava fechado assim (nada muda). Outro estado: `EupagoException` `Rejected`; nota inválida: `InvalidArgumentException`.
+- Estado `EventStatus::Dismissed` (`dismissed`), final: o evento nunca mais é processado nem reprocessado.
+- Colunas anuláveis em `payment_webhook_events`: `dismissed_at`, `dismissal_note`, `dismissed_by_type` e `dismissed_by_id` (relação `dismissedBy()`), numa migração nova carregada pelo pacote.
+- Filament: o estado `dismissed` ("Tratado") e, na página do evento, a data e a nota.
+
+### Corrigido
+
+- O job só marca um evento `orphaned` se ele ainda estiver `pending`: uma leitura antiga já não sobrepõe um evento entretanto processado ou fechado.
+
+### Notas
+
+- Compatível com a 0.2.0. Corre `php artisan migrate`. Um `match` exaustivo sobre `EventStatus` na aplicação precisa de um braço para `Dismissed` (o PHPStan assinala-o); o pacote só produz este estado quando a aplicação chama `DismissWebhookEvent`.
+- Voltar à 0.2.0 depois de fechar um evento não é suportado: a 0.2.0 não conhece o estado `dismissed`.
+
 ## 0.2.0 — 2026-12-03
 
 ### Adicionado
