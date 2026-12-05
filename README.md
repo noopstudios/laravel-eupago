@@ -160,6 +160,24 @@ Estados de um evento, úteis para quem opera:
 | `processed` | Aplicado à tentativa |
 | `rejected` | Pagamento com valor, referência ou entidade diferentes da tentativa, ou sem referência de nenhum dos lados; é comunicado ao exception handler da aplicação |
 | `orphaned` | Nenhuma tentativa com esse identificador |
+| `dismissed` | Fechado à mão sem ser processado (`DismissWebhookEvent`); final |
+
+### Fechar um evento sem o processar
+
+Um evento `rejected` ou `orphaned` que não deve ser aplicado (por exemplo, dinheiro de outro valor já devolvido fora da aplicação) fecha-se com uma nota:
+
+```php
+use Noop\Eupago\Actions\DismissWebhookEvent;
+
+DismissWebhookEvent::run($event, 'Devolvido por transferência a 4 de dezembro.', auth()->user());
+```
+
+- Devolve `true` quando o fecha e `false` quando já estava fechado (nada muda: ficam a primeira nota e o primeiro autor). Compara `dismissal_note` se uma repetição com outra nota te interessar.
+- Um evento noutro estado (ou que já não existe) lança `EupagoException` `Rejected`. Uma nota vazia ou com mais de `DismissWebhookEvent::NOTE_MAX_LENGTH` (1000) caracteres, ou um autor por gravar, lança `InvalidArgumentException`.
+- O autor é opcional e guarda-se como `dismissed_by_type` (o `getMorphClass()`) e `dismissed_by_id` (a chave, em texto), lidos por `$event->dismissedBy`. O pacote não conhece o modelo de utilizador da aplicação.
+- Grava `dismissed_at`, mantém a tentativa, `error_message` e `processed_at`, e não despacha nenhum evento Laravel (as mudanças de estado dos eventos de webhook nunca despacham).
+- Não chama o EuPago, por isso pode correr dentro de uma transação da aplicação. Bloqueia só o evento: não bloqueies antes a tentativa nem o payable (o job bloqueia o evento e depois a tentativa).
+- Um evento `dismissed` nunca é reprocessado (`ReprocessWebhookEvent::run` devolve `false`), nem pelo `eupago:recover` nem pela adoção de uma referência com o mesmo identificador.
 
 ## Filament (opcional)
 

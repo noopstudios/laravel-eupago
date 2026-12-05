@@ -4,6 +4,7 @@ use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Livewire;
+use Noop\Eupago\Actions\DismissWebhookEvent;
 use Noop\Eupago\Enums\AttemptStatus;
 use Noop\Eupago\Enums\EventStatus;
 use Noop\Eupago\Filament\Resources\PaymentAttempts\Pages\ListPaymentAttempts;
@@ -50,6 +51,18 @@ it('forbids both resources and their view pages without the view permissions', f
     // An unset permission grants nothing, whatever the Gate says about the default name.
     config(['eupago.permissions.view_attempts' => null]);
     get(PaymentAttemptResource::getUrl('index'))->assertForbidden();
+});
+
+it('shows a dismissed event in the lists and on its page', function () {
+    grantEupago('view_attempts', 'view_events');
+    $attempt = attempt();
+    $event = PaymentWebhookEvent::factory()->status(EventStatus::Rejected)->create(['payment_attempt_id' => $attempt->id, 'identifier' => $attempt->identifier]);
+    DismissWebhookEvent::run($event, 'Refunded by bank transfer.');
+
+    Livewire::test(ListPaymentWebhookEvents::class)->assertCanSeeTableRecords([$event])
+        ->assertActionHidden(TestAction::make('reprocess')->table($event));
+    get(PaymentWebhookEventResource::getUrl('view', ['record' => $event]))->assertOk()->assertSee('Refunded by bank transfer.');
+    get(PaymentAttemptResource::getUrl('view', ['record' => $attempt]))->assertOk();
 });
 
 it('reprocesses an orphaned event once its attempt exists', function () {

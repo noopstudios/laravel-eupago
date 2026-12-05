@@ -5,6 +5,7 @@ namespace Noop\Eupago\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
 use Noop\Eupago\Database\Factories\PaymentWebhookEventFactory;
 use Noop\Eupago\Enums\EventStatus;
@@ -21,6 +22,10 @@ use Noop\Eupago\Enums\EventStatus;
  * @property EventStatus $status
  * @property string|null $error_message
  * @property Carbon|null $processed_at
+ * @property Carbon|null $dismissed_at
+ * @property string|null $dismissal_note
+ * @property string|null $dismissed_by_type
+ * @property string|null $dismissed_by_id
  */
 class PaymentWebhookEvent extends Model
 {
@@ -40,6 +45,7 @@ class PaymentWebhookEvent extends Model
             'payload' => 'encrypted:array',
             'status' => EventStatus::class,
             'processed_at' => 'datetime',
+            'dismissed_at' => 'datetime',
         ];
     }
 
@@ -49,5 +55,15 @@ class PaymentWebhookEvent extends Model
     public function attempt(): BelongsTo
     {
         return $this->belongsTo(PaymentAttempt::class, 'payment_attempt_id');
+    }
+
+    /**
+     * Who dismissed the event (DismissWebhookEvent), when one was given.
+     *
+     * @return MorphTo<Model, $this>
+     */
+    public function dismissedBy(): MorphTo
+    {
+        return $this->morphTo('dismissed_by');
     }
 }

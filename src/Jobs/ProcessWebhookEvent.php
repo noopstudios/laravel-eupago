@@ -54,7 +54,9 @@ class ProcessWebhookEvent implements ShouldQueue
         $attempt = PaymentAttempt::query()->where('identifier', $event->identifier)->first();
 
         if ($attempt === null) {
-            $event->update(['status' => EventStatus::Orphaned, 'processed_at' => now()]);
+            // Only while still pending: the read above is not locked, and the event may have been processed or dismissed meanwhile.
+            PaymentWebhookEvent::query()->whereKey($event->id)->where('status', EventStatus::Pending)
+                ->update(['status' => EventStatus::Orphaned, 'processed_at' => now()]);
 
             return;
         }
