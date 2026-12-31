@@ -27,7 +27,7 @@ class PaymentAttemptsTable
                 TextColumn::make('status')->label(__('Status'))->badge()
                     ->formatStateUsing(fn (AttemptStatus $state): string => PaymentAttemptResource::statusLabel($state))
                     ->color(fn (AttemptStatus $state): string => PaymentAttemptResource::statusColor($state)),
-                TextColumn::make('expires_at')->label(__('Expires at'))->dateTime(),
+                TextColumn::make('expires_at')->label(__('Expires at'))->dateTime()->placeholder('-'),
                 TextColumn::make('paid_at')->label(__('Paid at'))->dateTime()->placeholder('-'),
                 TextColumn::make('created_at')->label(__('Created at'))->dateTime(),
             ])

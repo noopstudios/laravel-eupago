@@ -25,7 +25,7 @@ use Noop\Eupago\Enums\PaymentMethod;
  * @property string|null $transaction_id
  * @property string|null $trid
  * @property AttemptStatus $status
- * @property Carbon $expires_at
+ * @property Carbon|null $expires_at null: a Multibanco reference without a deadline
  * @property Carbon|null $paid_at
  * @property string|null $error_message
  */

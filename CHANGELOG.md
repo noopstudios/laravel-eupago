@@ -2,6 +2,26 @@
 
 Todas as alterações relevantes deste pacote ficam documentadas aqui. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-PT/1.1.0/).
 
+## 0.3.0 — por publicar
+
+### Adicionado
+
+- **Referências Multibanco sem data-limite.** Com `multibanco_days` a `null` e sem `$expiresOn`, o pedido segue sem `data_fim` e a tentativa fica com `expires_at` a `null`: nunca expira e é reutilizada enquanto estiver `pending`. Confirmado na sandbox, que corta uma data distante a 5 anos.
+- `Eupago::adoptMultibanco(..., expiresOn: null)` adota uma referência sem data-limite.
+- Migração nova: `payment_attempts.expires_at` passa a anulável.
+
+### Alterado
+
+- Um pedido sem data-limite não reutiliza uma referência que ainda vai expirar: cria outra. Um pedido com data continua a reutilizar qualquer uma ainda válida do mesmo valor.
+- `max_attempts` conta só as tentativas criadas nas últimas 24 horas. Antes contava também as mais antigas ainda pagáveis, e um payable com 5 referências em aberto (de valores antigos) deixava de poder pedir outra.
+
+### Notas
+
+- Corre `php artisan migrate`. Com `multibanco_days` num número, tudo continua como na 0.2.
+- 0.3.0 porque `PaymentAttempt::$expires_at` pode agora ser `null` (o PHPStan assinala-o), e porque `EupagoClient::multibanco()` e `Eupago::adoptMultibanco()`, em classes que não são `final`, passam a aceitar `null`: quem as estende tem de acompanhar a assinatura.
+- Uma tentativa `unknown` sem data-limite bloqueia o payable até o webhook chegar ou um operador a dar como falhada.
+- Voltar atrás (`migrate:rollback`) dá às referências sem data-limite a data 2037-12-31.
+
 ## 0.2.1 — 2026-12-05
 
 ### Adicionado

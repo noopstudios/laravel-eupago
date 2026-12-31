@@ -19,9 +19,10 @@ use SensitiveParameter;
 class EupagoClient
 {
     /**
+     * @param  CarbonInterface|null  $until  The last day; null creates a reference without a deadline.
      * @return array{entity: string, reference: string, transaction_id: null}
      */
-    public function multibanco(string $identifier, int $amountCents, CarbonInterface $until): array
+    public function multibanco(string $identifier, int $amountCents, ?CarbonInterface $until): array
     {
         $key = $this->apiKey();
 
@@ -30,7 +31,8 @@ class EupagoClient
             'valor' => $this->amount($amountCents),
             'id' => $identifier,
             'per_dup' => 0,
-            'data_fim' => $until->format('Y-m-d'),
+            // Left out for no deadline: a very distant day is accepted, but EuPago silently cuts it to 5 years.
+            ...($until === null ? [] : ['data_fim' => $until->format('Y-m-d')]),
         ]));
 
         $body = $response->json();

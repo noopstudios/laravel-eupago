@@ -17,6 +17,7 @@ it('expires only the open attempts past their expiry and grace, without a pendin
     PaymentWebhookEvent::factory()->create(['identifier' => $awaiting->identifier]);
     $current = attempt(['expires_at' => now()->addMinute()]);
     $paid = attempt(['status' => AttemptStatus::Paid, 'expires_at' => now()->subMinutes(3)]);
+    $noDeadline = attempt(['expires_at' => null, 'created_at' => now()->subYears(2)]);
 
     expect(Artisan::call('eupago:expire'))->toBe(0)
         ->and(Artisan::call('eupago:expire'))->toBe(0);
@@ -27,6 +28,7 @@ it('expires only the open attempts past their expiry and grace, without a pendin
         ->and($awaiting->refresh()->status)->toBe(AttemptStatus::Pending)
         ->and($current->refresh()->status)->toBe(AttemptStatus::Pending)
         ->and($paid->refresh()->status)->toBe(AttemptStatus::Paid)
+        ->and($noDeadline->refresh()->status)->toBe(AttemptStatus::Pending)
         ->and(handler()->expired)->toBe([$pending->id, $unknown->id]);
 });
 

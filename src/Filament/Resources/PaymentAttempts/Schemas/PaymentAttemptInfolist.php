@@ -33,7 +33,7 @@ class PaymentAttemptInfolist
                     TextEntry::make('trid')->label(__('Paid transaction'))->placeholder('-'),
                     TextEntry::make('payable_type')->label(__('Payable type')),
                     TextEntry::make('payable_id')->label(__('Payable id')),
-                    TextEntry::make('expires_at')->label(__('Expires at'))->dateTime(),
+                    TextEntry::make('expires_at')->label(__('Expires at'))->dateTime()->placeholder('-'),
                     TextEntry::make('paid_at')->label(__('Paid at'))->dateTime()->placeholder('-'),
                     TextEntry::make('created_at')->label(__('Created at'))->dateTime(),
                     TextEntry::make('updated_at')->label(__('Updated at'))->dateTime(),

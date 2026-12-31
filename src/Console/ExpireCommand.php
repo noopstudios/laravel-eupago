@@ -14,7 +14,7 @@ use Throwable;
 /**
  * Closes the pending and unknown attempts past their expiry plus a grace, one transaction per
  * attempt. An attempt with a webhook event still pending (queued, or retrying) waits for it. A
- * payment that EuPago confirms later still marks the attempt paid.
+ * payment that EuPago confirms later still marks the attempt paid. One without a deadline never expires.
  */
 class ExpireCommand extends Command
 {
@@ -41,7 +41,7 @@ class ExpireCommand extends Command
                     $count += DB::transaction(function () use ($attempt, $cutoff) {
                         $attempt = PaymentAttempt::query()->lockForUpdate()->find($attempt->id);
 
-                        if ($attempt === null || ! in_array($attempt->status, self::OPEN, true) || ! $attempt->expires_at->lt($cutoff)) {
+                        if ($attempt === null || ! in_array($attempt->status, self::OPEN, true) || $attempt->expires_at?->lt($cutoff) !== true) {
                             return 0;
                         }
 
