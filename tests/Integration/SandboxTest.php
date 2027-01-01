@@ -60,7 +60,17 @@ it('creates a real Multibanco reference with a given expiry day', function () {
     $attempt = Eupago::multibanco(Order::create(), 1250, $expiresOn);
 
     expect($attempt->status)->toBe(AttemptStatus::Pending)
-        ->and($attempt->expires_at->setTimezone('Europe/Lisbon')->toDateString())->toBe($expiresOn->toDateString());
+        ->and($attempt->expires_at?->setTimezone('Europe/Lisbon')->toDateString())->toBe($expiresOn->toDateString());
+});
+
+it('creates a real Multibanco reference without a deadline', function () {
+    config(['eupago.multibanco_days' => null]);
+
+    $attempt = Eupago::multibanco(Order::create(), 1250);
+
+    expect($attempt->status)->toBe(AttemptStatus::Pending)
+        ->and($attempt->reference)->not->toBeEmpty()
+        ->and($attempt->expires_at)->toBeNull();
 });
 
 it('creates a real MB WAY request', function () {

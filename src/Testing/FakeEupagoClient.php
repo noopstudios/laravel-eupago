@@ -15,7 +15,7 @@ class FakeEupagoClient extends EupagoClient
 
     public function assertConfigured(): void {}
 
-    public function multibanco(string $identifier, int $amountCents, CarbonInterface $until): array
+    public function multibanco(string $identifier, int $amountCents, ?CarbonInterface $until): array
     {
         return ['entity' => '99999', 'reference' => $this->next(), 'transaction_id' => null];
     }

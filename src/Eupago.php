@@ -36,17 +36,23 @@ class Eupago
 
     /**
      * $expiresOn is a date (time and timezone ignored): the reference is valid until the end of that day in
-     * Lisbon. A valid pending reference of the same amount is returned unchanged: read $attempt->expires_at.
+     * Lisbon. Without it, eupago.multibanco_days applies; when that is null the reference has no deadline.
+     * A valid pending reference of the same amount is returned unchanged (read $attempt->expires_at), except
+     * that a request without a deadline only takes one without a deadline.
      */
     public function multibanco(Model $payable, int $amountCents, ?CarbonInterface $expiresOn = null): PaymentAttempt
     {
         $this->validate($amountCents);
 
-        $until = $expiresOn === null
-            ? now('Europe/Lisbon')->addDays((int) config('eupago.multibanco_days'))->endOfDay()
-            : Date::parse($expiresOn->toDateString(), 'Europe/Lisbon')->endOfDay();
+        $days = config('eupago.multibanco_days');
 
-        if ($until->toDateString() < now('Europe/Lisbon')->toDateString()) {
+        $until = match (true) {
+            $expiresOn !== null => Date::parse($expiresOn->toDateString(), 'Europe/Lisbon')->endOfDay(),
+            $days !== null => now('Europe/Lisbon')->addDays((int) $days)->endOfDay(),
+            default => null,
+        };
+
+        if ($until !== null && $until->toDateString() < now('Europe/Lisbon')->toDateString()) {
             throw new EupagoException('The Multibanco expiry date is in the past.', FailureType::Rejected);
         }
 
@@ -55,7 +61,7 @@ class Eupago
             PaymentMethod::Multibanco,
             $amountCents,
             // Eloquent stores a date as formatted, without converting it: store it in the app's timezone.
-            $until->copy()->setTimezone(now()->getTimezone()),
+            $until?->copy()->setTimezone(now()->getTimezone()),
             fn (PaymentAttempt $attempt) => $this->client->multibanco($attempt->identifier, $amountCents, $until),
         );
     }
@@ -84,10 +90,11 @@ class Eupago
      * EuPago. $identifier must be the `id` the reference was created with (the webhook finds attempts by
      * it) and $amountCents the amount it was created with. $expiresOn is a date (time and timezone
      * ignored): the reference is treated as valid until the end of that day in Lisbon; a past day is
-     * accepted (eupago:expire closes it, a later payment still marks it paid). Idempotent by identifier.
+     * accepted (eupago:expire closes it, a later payment still marks it paid); null is a reference without
+     * a deadline. Idempotent by identifier.
      * When the row is new, webhook events already received for the identifier (orphaned) are processed again.
      */
-    public function adoptMultibanco(Model $payable, string $identifier, string $entity, string $reference, int $amountCents, CarbonInterface $expiresOn): PaymentAttempt
+    public function adoptMultibanco(Model $payable, string $identifier, string $entity, string $reference, int $amountCents, ?CarbonInterface $expiresOn): PaymentAttempt
     {
         $identifier = trim($identifier);
         $entity = (string) preg_replace('/\s+/', '', $entity);
@@ -117,7 +124,7 @@ class Eupago
             'reference' => $reference,
             'status' => AttemptStatus::Pending,
             // Eloquent stores a date as formatted, without converting it: store it in the app's timezone.
-            'expires_at' => Date::parse($expiresOn->toDateString(), 'Europe/Lisbon')->endOfDay()->setTimezone(now()->getTimezone()),
+            'expires_at' => $expiresOn === null ? null : Date::parse($expiresOn->toDateString(), 'Europe/Lisbon')->endOfDay()->setTimezone(now()->getTimezone()),
         ]);
 
         // A payment of a legacy reference may have arrived before it was adopted.
@@ -156,7 +163,7 @@ class Eupago
     /**
      * @param  Closure(PaymentAttempt): array{entity: string|null, reference: string, transaction_id: string|null}  $send
      */
-    private function request(Model $payable, PaymentMethod $method, int $amountCents, DateTimeInterface $expiresAt, Closure $send): PaymentAttempt
+    private function request(Model $payable, PaymentMethod $method, int $amountCents, ?DateTimeInterface $expiresAt, Closure $send): PaymentAttempt
     {
         // A caller's rollback would erase the creating/unknown row that prevents a second payable reference.
         // Tests are exempt unless allow_transactions_in_tests is false; then only the test's own wrapper is.
@@ -175,7 +182,7 @@ class Eupago
     /**
      * @param  Closure(PaymentAttempt): array{entity: string|null, reference: string, transaction_id: string|null}  $send
      */
-    private function locked(Model $payable, PaymentMethod $method, int $amountCents, DateTimeInterface $expiresAt, Closure $send): PaymentAttempt
+    private function locked(Model $payable, PaymentMethod $method, int $amountCents, ?DateTimeInterface $expiresAt, Closure $send): PaymentAttempt
     {
         $unresolved = $this->attempts($payable)->whereIn('status', [AttemptStatus::Creating, AttemptStatus::Unknown])->latest('id')->first();
 
@@ -188,7 +195,9 @@ class Eupago
                 ->where('method', PaymentMethod::Multibanco)
                 ->where('status', AttemptStatus::Pending)
                 ->where('amount_cents', $amountCents)
-                ->where('expires_at', '>', now())
+                // Without a deadline asked for, one that will expire is not enough: a new reference is created.
+                ->where(fn (Builder $query) => $query->whereNull('expires_at')
+                    ->when($expiresAt !== null, fn (Builder $query) => $query->orWhere('expires_at', '>', now())))
                 ->latest('id')
                 ->first();
 
@@ -197,13 +206,12 @@ class Eupago
             }
         }
 
-        // An attempt counts while it is payable or for 24 hours after it was created, so monthly reminders
-        // over months never block the payable, a burst is capped per 24 hours and at most max_attempts
-        // references are payable at once. Refusals without a reference count for 15 minutes only.
+        // An attempt counts for 24 hours after it was created: a burst is capped, but old references still
+        // payable (of earlier amounts, or without a deadline) never block the payable. Refusals without a
+        // reference count for 15 minutes only.
         $counted = $this->attempts($payable)->where(
             fn (Builder $query) => $query
-                ->where(fn (Builder $query) => $query->where('status', AttemptStatus::Pending)->where('expires_at', '>', now()))
-                ->orWhere(fn (Builder $query) => $query->where('created_at', '>=', now()->subHours(self::COUNT_WINDOW_HOURS))
+                ->where(fn (Builder $query) => $query->where('created_at', '>=', now()->subHours(self::COUNT_WINDOW_HOURS))
                     ->where(fn (Builder $query) => $query->where('status', '!=', AttemptStatus::Failed)->orWhereNotNull('reference')))
                 ->orWhere('created_at', '>=', now()->subMinutes(15))
         );

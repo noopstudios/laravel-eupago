@@ -20,9 +20,9 @@ beforeEach(function () {
     travelTo(now()->parse('2026-12-03 10:00:00', 'UTC'));
 });
 
-function adopt(Order $order, string $identifier = '1234', string $reference = '123456789', int $amountCents = 1250, string $expiresOn = '2026-12-10'): PaymentAttempt
+function adopt(Order $order, string $identifier = '1234', string $reference = '123456789', int $amountCents = 1250, ?string $expiresOn = '2026-12-10'): PaymentAttempt
 {
-    return Eupago::adoptMultibanco($order, $identifier, '12345', $reference, $amountCents, CarbonImmutable::parse($expiresOn));
+    return Eupago::adoptMultibanco($order, $identifier, '12345', $reference, $amountCents, $expiresOn === null ? null : CarbonImmutable::parse($expiresOn));
 }
 
 it('returns the same attempt when the same reference is adopted again, also after it was paid', function () {
@@ -84,6 +84,18 @@ it('accepts a past day, keeping the reference until the end of that day in Lisbo
 
     expect($attempt->status)->toBe(AttemptStatus::Pending)
         ->and(DB::table('payment_attempts')->value('expires_at'))->toBe('2026-07-30 22:59:59');
+});
+
+it('adopts a reference without a deadline, also over one adopted with a deadline before', function () {
+    config(['eupago.multibanco_days' => null]);
+    Http::fake();
+    $order = Order::create();
+    $adopted = adopt($order, expiresOn: null);
+
+    expect($adopted->refresh()->expires_at)->toBeNull()
+        ->and(Eupago::multibanco($order, 1250)->id)->toBe($adopted->id)
+        ->and(adopt($order, expiresOn: '2099-12-31')->id)->toBe($adopted->id);
+    Http::assertNothingSent();
 });
 
 it('returns the adopted reference when a Multibanco payment of the same amount is requested', function () {

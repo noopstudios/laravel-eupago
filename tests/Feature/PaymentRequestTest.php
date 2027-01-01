@@ -215,15 +215,45 @@ it('blocks once max_attempts attempts were created within the last 24 hours', fu
     Http::assertNothingSent();
 });
 
-it('counts an older reference while it is still payable', function () {
+it('never blocks because of older references of other amounts still payable', function () {
     config(['eupago.max_attempts' => 2]);
-    Http::fake();
+    Http::fake(['*' => multibancoOk()]);
     $order = Order::create();
-    PaymentAttempt::factory()->for($order, 'payable')->create(['amount_cents' => 1500, 'created_at' => now()->subDays(10), 'expires_at' => now()->addDays(50)]);
-    PaymentAttempt::factory()->for($order, 'payable')->status(AttemptStatus::Expired)->create(['created_at' => now()->subHour()]);
+    $old = fn (int $amountCents, ?CarbonImmutable $expiresAt) => PaymentAttempt::factory()->for($order, 'payable')->create(['amount_cents' => $amountCents, 'created_at' => now()->subHours(25), 'expires_at' => $expiresAt]);
+    $old(1500, null);
+    $old(1400, null);
+    $old(1300, CarbonImmutable::now()->addDays(50));
 
-    expect(failure(fn () => Eupago::multibanco($order, 1234))->type)->toBe(FailureType::Blocked);
-    Http::assertNothingSent();
+    expect(Eupago::multibanco($order, 1234)->status)->toBe(AttemptStatus::Pending);
+    Http::assertSentCount(1);
+});
+
+it('requests a reference without a deadline when multibanco_days is null, and gives it back while it is pending', function () {
+    config(['eupago.multibanco_days' => null]);
+    Http::fake(['*' => multibancoOk()]);
+    $order = Order::create();
+
+    $attempt = Eupago::multibanco($order, 1234);
+    travelTo(now()->addYears(2));
+
+    expect($attempt->expires_at)->toBeNull()
+        ->and(Eupago::multibanco($order, 1234)->id)->toBe($attempt->id)
+        ->and(Eupago::multibanco($order, 1234, CarbonImmutable::now()->addDays(5))->id)->toBe($attempt->id);
+    Http::assertSentCount(1);
+    Http::assertSent(fn (Request $request) => ! array_key_exists('data_fim', $request->data()));
+});
+
+it('replaces a reference that will expire when one without a deadline is requested', function () {
+    config(['eupago.multibanco_days' => null]);
+    Http::fake(['*' => multibancoOk('800000009')]);
+    $order = Order::create();
+    $dated = PaymentAttempt::factory()->for($order, 'payable')->create(['amount_cents' => 1234, 'expires_at' => now()->addDays(5)]);
+
+    $attempt = Eupago::multibanco($order, 1234);
+
+    expect($attempt->id)->not->toBe($dated->id)
+        ->and($attempt->expires_at)->toBeNull()
+        ->and($dated->refresh()->status)->toBe(AttemptStatus::Pending);
 });
 
 it('does not count an old pending reference whose expiry passed before eupago:expire ran', function () {
