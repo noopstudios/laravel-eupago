@@ -95,7 +95,7 @@ $attempt = Eupago::adoptMultibanco(
 );
 ```
 
-- Fica uma tentativa `pending` do payable, igual às outras: o webhook dela marca-a paga, e `multibanco()` do mesmo valor devolve-a enquanto for válida. Conta para o `max_attempts` dos pedidos das 24 horas seguintes, mas a adoção em si não é limitada por ele nem pelo lock do payable, e pode correr dentro de uma transação.
+- Fica uma tentativa `pending` do payable, igual às outras: o webhook dela marca-a paga, e `multibanco()` do mesmo valor devolve-a enquanto for válida (um pedido sem data-limite só a devolve se ela também não tiver data-limite). Conta para o `max_attempts` dos pedidos das 24 horas seguintes, mas a adoção em si não é limitada por ele nem pelo lock do payable, e pode correr dentro de uma transação.
 - Idempotente pelo identificador: repetir com os mesmos dados devolve a mesma tentativa (em qualquer estado), sem comparar a validade; o mesmo identificador com outros dados é recusado (`Rejected`), tal como a mesma referência já em aberto com outro identificador. Uma tentativa existente nunca é alterada.
 - **Um identificador, uma referência.** O EuPago aceita o mesmo `id` em várias referências; só uma pode ser adotada por identificador. Se a outra aplicação gerou várias referências para o mesmo `id`, adota a que está em vigor: o pagamento de outra chega como evento `rejected` (referência diferente) e tem de ser tratado à mão.
 - Um evento `orphaned` com esse identificador (pagamento chegado antes da adoção) é reprocessado quando a tentativa é criada.

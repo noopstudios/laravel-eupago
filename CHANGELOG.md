@@ -17,7 +17,7 @@ Todas as alterações relevantes deste pacote ficam documentadas aqui. O formato
 
 ### Notas
 
-- Corre `php artisan migrate`. Com `multibanco_days` num número, tudo continua como na 0.2.
+- Corre `php artisan migrate`. Com `multibanco_days` num número, só muda a contagem do `max_attempts`, descrita acima.
 - 0.3.0 porque `PaymentAttempt::$expires_at` pode agora ser `null` (o PHPStan assinala-o), e porque `EupagoClient::multibanco()` e `Eupago::adoptMultibanco()`, em classes que não são `final`, passam a aceitar `null`: quem as estende tem de acompanhar a assinatura.
 - Uma tentativa `unknown` sem data-limite bloqueia o payable até o webhook chegar ou um operador a dar como falhada.
 - Voltar atrás (`migrate:rollback`) dá às referências sem data-limite a data 2037-12-31.
